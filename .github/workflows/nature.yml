@@ -1,0 +1,53 @@
+name: Nature photos
+on:
+  schedule:
+    - cron: "17 8 * * 2"
+  push:
+    paths: [cities.json]
+  workflow_dispatch:
+    inputs:
+      only:
+        description: "Only these cities (comma list)"
+        type: string
+        default: ""
+      redo:
+        description: "Collect the listed cities again"
+        type: boolean
+        default: false
+permissions:
+  contents: write
+concurrency:
+  group: nature
+  cancel-in-progress: false
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    env:
+      ONLY: ${{ inputs.only }}
+      MAX: ${{ github.event_name == 'push' && '5' || '250' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - run: node nature.mjs collect --max "$MAX" --only "$ONLY" ${{ inputs.redo && '--redo' || '' }}
+      - run: bash save.sh "Nature photo candidates" data
+        if: always()
+      - name: Contact sheets → branch sheets
+        run: |
+          list=$(cat sheets/new.txt)
+          [ -z "$list" ] && { echo "no new cities"; exit 0; }
+          npm install --no-audit --no-fund
+          node nature.mjs sheets --only "$list"
+          url="https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git"
+          if git ls-remote --exit-code --heads origin sheets >/dev/null; then
+            git clone -q --depth 1 -b sheets "$url" out
+          else
+            mkdir out && cd out && git init -q && git checkout -q -b sheets && git remote add origin "$url" && cd ..
+          fi
+          cp sheets/n-*.jpg out/
+          cd out
+          git config user.name "Claude"; git config user.email "noreply@anthropic.com"
+          git add -A
+          git commit -q -m "Contact sheets" && git push -q origin sheets || echo "nothing new"

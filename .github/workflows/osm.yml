@@ -1,0 +1,40 @@
+name: OpenStreetMap data
+on:
+  schedule:
+    - cron: "17 1 * * 1"
+    - cron: "17 1 * * 3"
+    - cron: "17 1 * * 5"
+  push:
+    paths: [cities.json]
+  workflow_dispatch:
+    inputs:
+      kind:
+        type: choice
+        options: [places, restaurants, hotels]
+        default: places
+      only:
+        description: "Only these cities (comma list)"
+        type: string
+        default: ""
+permissions:
+  contents: write
+concurrency:
+  group: osm
+  cancel-in-progress: false
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    env:
+      KIND: ${{ inputs.kind || (github.event.schedule == '17 1 * * 3' && 'restaurants') || (github.event.schedule == '17 1 * * 5' && 'hotels') || 'places' }}
+      ONLY: ${{ inputs.only }}
+      # A changed city list: a short round at once, the schedule does the rest.
+      STOP_AFTER_MIN: ${{ github.event_name == 'push' && '10' || '300' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - run: node osm.mjs "$KIND" --only "$ONLY"
+      - run: bash save.sh "OpenStreetMap $KIND" data
+        if: always()
